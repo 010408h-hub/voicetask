@@ -1,0 +1,830 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ボイスタスク - 音声入力マルチデバイス同期</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- FontAwesome for Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Noto+Sans+JP:wght@300;400;500;700&display=swap');
+        body {
+            font-family: 'Inter', 'Noto Sans JP', sans-serif;
+            background-color: #0f172a;
+        }
+        .glass-panel {
+            background: rgba(30, 41, 59, 0.7);
+            backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+        }
+        .pulse-ring {
+            animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+        }
+        @keyframes pulse {
+            0%, 100% { transform: scale(1); opacity: 0.4; }
+            50% { transform: scale(1.15); opacity: 0; }
+        }
+    </style>
+</head>
+<body class="text-slate-100 min-h-screen flex flex-col pb-12">
+
+    <!-- Top Navigation / Header -->
+    <header class="glass-panel sticky top-0 z-40 border-b border-slate-800 px-4 py-3 shadow-lg">
+        <div class="max-w-4xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3">
+            <div class="flex items-center gap-3">
+                <div class="bg-indigo-600 p-2.5 rounded-xl shadow-md shadow-indigo-900/40">
+                    <i class="fa-solid fa-microphone-lines text-xl text-white"></i>
+                </div>
+                <div>
+                    <h1 class="text-lg font-bold tracking-tight bg-gradient-to-r from-white to-slate-400 bg-clip-text text-transparent">ボイスタスク</h1>
+                    <p class="text-xs text-indigo-400 flex items-center gap-1">
+                        <span class="inline-block w-2 h-2 rounded-full bg-indigo-500 animate-ping"></span>
+                        音声認識 & リアルタイム同期
+                    </p>
+                </div>
+            </div>
+
+            <!-- Sync Key Section -->
+            <div class="flex flex-wrap items-center gap-2 bg-slate-900/60 p-1.5 rounded-xl border border-slate-800">
+                <div class="px-2 py-1 text-xs text-slate-400 font-medium">
+                    <i class="fa-solid fa-cloud-arrow-up text-indigo-400 mr-1"></i>同期キー:
+                </div>
+                <div id="syncKeyDisplay" class="px-2 py-1 bg-slate-950 rounded text-xs font-mono font-bold text-yellow-400 border border-slate-800">
+                    ------
+                </div>
+                <button id="copyKeyBtn" class="p-1 px-2.5 text-xs bg-slate-800 hover:bg-slate-700 text-slate-300 rounded transition-all active:scale-95" title="同期キーをコピー">
+                    <i class="fa-solid fa-copy mr-1"></i>コピー
+                </button>
+                <button id="changeKeyBtn" class="p-1 px-2.5 text-xs bg-indigo-600/30 hover:bg-indigo-600/50 text-indigo-300 rounded transition-all active:scale-95">
+                    <i class="fa-solid fa-arrows-rotate mr-1"></i>キー入力
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- Main Container -->
+    <main class="max-w-4xl w-full mx-auto px-4 mt-6 flex-1 flex flex-col gap-6">
+
+        <!-- Notification Toast -->
+        <div id="toast" class="hidden fixed bottom-6 right-6 z-50 glass-panel px-4 py-3 rounded-xl shadow-2xl border border-indigo-500/30 flex items-center gap-3 text-sm animate-bounce">
+            <span class="p-1 bg-indigo-500/20 text-indigo-400 rounded-full">
+                <i class="fa-solid fa-circle-info"></i>
+            </span>
+            <span id="toastMessage" class="text-slate-200">メッセージ</span>
+        </div>
+
+        <!-- Connection State Banner -->
+        <div id="syncStatusBanner" class="glass-panel p-3 rounded-2xl border border-slate-800/80 flex items-center justify-between text-sm">
+            <div class="flex items-center gap-2">
+                <span id="statusIndicator" class="relative flex h-3 w-3">
+                    <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
+                    <span class="relative inline-flex rounded-full h-3 w-3 bg-amber-500"></span>
+                </span>
+                <span id="statusText" class="text-slate-300">クラウドに接続しています...</span>
+            </div>
+            <div class="text-xs text-slate-400 hidden sm:block">
+                同期キーを他のデバイスに入力するとデータを即時同期できます
+            </div>
+        </div>
+
+        <!-- Voice Input Panel -->
+        <div class="glass-panel rounded-3xl p-6 relative overflow-hidden shadow-xl border border-slate-800/80">
+            <!-- Pulsing Wave Design on Voice Active -->
+            <div id="pulseBg" class="absolute inset-0 bg-indigo-600/5 opacity-0 pointer-events-none transition-all duration-300"></div>
+            
+            <div class="flex flex-col md:flex-row items-center gap-6 relative z-10">
+                <!-- Large Mic Button -->
+                <div class="relative flex-shrink-0">
+                    <div id="micPulse" class="hidden absolute -inset-3 bg-red-500/20 rounded-full pulse-ring"></div>
+                    <button id="micBtn" class="w-24 h-24 rounded-full bg-gradient-to-tr from-indigo-600 to-indigo-500 hover:from-indigo-500 hover:to-indigo-400 text-white flex items-center justify-center shadow-xl shadow-indigo-950/50 transition-all active:scale-95 focus:outline-none">
+                        <i id="micIcon" class="fa-solid fa-microphone text-4xl"></i>
+                    </button>
+                </div>
+
+                <!-- Input Text State -->
+                <div class="flex-1 w-full text-center md:text-left">
+                    <div class="flex items-center justify-center md:justify-start gap-3 mb-2">
+                        <span id="recordBadge" class="hidden bg-red-500 text-white text-[10px] font-bold px-2 py-0.5 rounded-full animate-pulse">REC</span>
+                        <h2 class="text-lg font-semibold text-slate-200">音声タスク入力</h2>
+                    </div>
+                    
+                    <div id="speechOutput" class="min-h-[48px] px-4 py-3 bg-slate-900/60 rounded-xl border border-slate-800 text-slate-400 text-sm flex items-center justify-center md:justify-start italic">
+                        マイクボタンを押して、タスクを話してください...
+                    </div>
+
+                    <!-- Auto Continuous Mode Switch -->
+                    <div class="mt-4 flex flex-wrap items-center justify-center md:justify-start gap-6">
+                        <label class="relative inline-flex items-center cursor-pointer">
+                            <input type="checkbox" id="continuousToggle" class="sr-only peer" checked>
+                            <div class="w-11 h-6 bg-slate-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-slate-300 after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-indigo-600"></div>
+                            <span class="ml-3 text-sm font-medium text-slate-300">
+                                自動連続追加 <span class="text-xs text-indigo-400">(話し終えると自動登録)</span>
+                            </span>
+                        </label>
+
+                        <button id="guideBtn" class="text-xs text-slate-400 hover:text-indigo-400 flex items-center gap-1 transition-all">
+                            <i class="fa-solid fa-circle-question"></i> 音声コマンドについて
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Filters and Sorting Panel -->
+        <div class="glass-panel p-4 rounded-2xl border border-slate-800/80 flex flex-col md:flex-row gap-4 items-center justify-between">
+            <!-- Search Input -->
+            <div class="relative w-full md:w-64">
+                <span class="absolute inset-y-0 left-0 flex items-center pl-3 text-slate-400">
+                    <i class="fa-solid fa-magnifying-glass text-xs"></i>
+                </span>
+                <input type="text" id="searchInput" placeholder="タスクを検索..." class="w-full bg-slate-950 border border-slate-800 rounded-xl pl-9 pr-4 py-2 text-sm text-slate-200 placeholder-slate-500 focus:outline-none focus:border-indigo-500 transition-all">
+            </div>
+
+            <!-- Filter Status & Sort -->
+            <div class="flex flex-wrap items-center gap-3 w-full md:w-auto justify-end">
+                <div class="flex bg-slate-950 p-1 rounded-xl border border-slate-800 text-xs">
+                    <button class="filter-btn px-3 py-1.5 rounded-lg text-slate-400 hover:text-slate-200 transition-all font-medium active" data-status="all">すべて</button>
+                    <button class="filter-btn px-3 py-1.5 rounded-lg text-slate-400 hover:text-slate-200 transition-all font-medium" data-status="未着手">未着手</button>
+                    <button class="filter-btn px-3 py-1.5 rounded-lg text-slate-400 hover:text-slate-200 transition-all font-medium" data-status="進行中">進行中</button>
+                    <button class="filter-btn px-3 py-1.5 rounded-lg text-slate-400 hover:text-slate-200 transition-all font-medium" data-status="完了">完了</button>
+                </div>
+
+                <select id="sortSelect" class="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-300 focus:outline-none focus:border-indigo-500 cursor-pointer">
+                    <option value="newest">登録日の新しい順</option>
+                    <option value="oldest">登録日の古い順</option>
+                    <option value="status">ステータス順</option>
+                </select>
+            </div>
+        </div>
+
+        <!-- Task List Area -->
+        <div class="flex flex-col gap-3" id="taskList">
+            <!-- Skeleton/Loading State -->
+            <div id="loadingState" class="text-center py-12 text-slate-500">
+                <i class="fa-solid fa-spinner fa-spin text-3xl mb-3 text-indigo-500"></i>
+                <p>タスクデータをロードしています...</p>
+            </div>
+            
+            <!-- Empty State -->
+            <div id="emptyState" class="hidden text-center py-16 bg-slate-900/20 rounded-3xl border border-dashed border-slate-800/80">
+                <div class="w-16 h-16 bg-slate-800/50 rounded-full flex items-center justify-center mx-auto mb-4 text-slate-500">
+                    <i class="fa-solid fa-list-check text-2xl"></i>
+                </div>
+                <h3 class="text-slate-300 font-semibold mb-1">登録されたタスクがありません</h3>
+                <p class="text-xs text-slate-500 max-w-sm mx-auto">マイクに向かって「明日の朝10時に会議」のように話しかけてタスクを追加しましょう！</p>
+            </div>
+        </div>
+
+    </main>
+
+    <!-- Guide Modal -->
+    <div id="guideModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+        <div class="glass-panel max-w-md w-full rounded-2xl border border-slate-800 p-6 shadow-2xl relative">
+            <button id="closeGuideBtn" class="absolute top-4 right-4 text-slate-400 hover:text-white transition-all">
+                <i class="fa-solid fa-xmark text-lg"></i>
+            </button>
+            <h3 class="text-lg font-bold text-slate-200 mb-4 flex items-center gap-2">
+                <i class="fa-solid fa-wand-magic-sparkles text-indigo-400"></i>便利な音声操作コマンド
+            </h3>
+            <div class="space-y-4 text-sm text-slate-300">
+                <p class="text-xs text-slate-400">音声認識中に、以下のキーワードを発話することで画面を操作できます。</p>
+                
+                <div class="border-b border-slate-800/80 pb-2.5">
+                    <span class="px-2 py-0.5 bg-indigo-500/20 text-indigo-300 rounded font-mono text-xs font-bold">次へ / つぎ / 追加</span>
+                    <p class="text-xs text-slate-400 mt-1">現在認識中の言葉をタスクとして登録し、すぐに次の入力を開始します。</p>
+                </div>
+                
+                <div class="border-b border-slate-800/80 pb-2.5">
+                    <span class="px-2 py-0.5 bg-red-500/20 text-red-300 rounded font-mono text-xs font-bold">クリア / 消去</span>
+                    <p class="text-xs text-slate-400 mt-1">現在おしゃべり中の仮テキストをクリアして、やり直します。</p>
+                </div>
+
+                <div>
+                    <span class="px-2 py-0.5 bg-emerald-500/20 text-emerald-300 rounded font-mono text-xs font-bold">終了 / ストップ</span>
+                    <p class="text-xs text-slate-400 mt-1">タスク登録を完了し、マイク入力をオフにします。</p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Sync Key Entry Modal -->
+    <div id="syncKeyModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+        <div class="glass-panel max-w-sm w-full rounded-2xl border border-slate-800 p-6 shadow-2xl">
+            <h3 class="text-lg font-bold text-slate-200 mb-2 flex items-center gap-2">
+                <i class="fa-solid fa-arrows-spin text-indigo-400"></i>同期キーの設定
+            </h3>
+            <p class="text-xs text-slate-400 mb-4">他のデバイスと同じ同期キーを入力すると、そのデバイスのタスクリストと同期できます。</p>
+            
+            <div class="space-y-4">
+                <div>
+                    <label class="block text-xs font-medium text-slate-400 mb-1">同期キー</label>
+                    <input type="text" id="syncKeyInput" placeholder="例: TASK-123456" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2 text-center text-sm font-mono font-bold text-yellow-400 placeholder-slate-700 focus:outline-none focus:border-indigo-500 transition-all uppercase">
+                </div>
+
+                <div class="flex gap-2">
+                    <button id="cancelKeyBtn" class="flex-1 py-2 text-xs bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl transition-all">
+                        キャンセル
+                    </button>
+                    <button id="saveKeyBtn" class="flex-1 py-2 text-xs bg-indigo-600 hover:bg-indigo-500 text-white font-semibold rounded-xl transition-all shadow-md shadow-indigo-900/30">
+                        設定して同期
+                    </button>
+                </div>
+
+                <div class="text-center pt-2">
+                    <button id="generateKeyBtn" class="text-xs text-indigo-400 hover:text-indigo-300 underline">
+                        新しくランダムなキーを生成
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Firebase Scripts and Main Application Logic -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, getDoc, collection, addDoc, updateDoc, deleteDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // Firebase Configuration (Using global fallback rules)
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {
+            apiKey: "",
+            authDomain: "default-app-id.firebaseapp.com",
+            projectId: "default-app-id",
+            storageBucket: "default-app-id.appspot.com",
+            messagingSenderId: "1234567890",
+            appId: "1:1234567890:web:1234567890"
+        };
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'voice-task-sync-app';
+
+        // Initialize Firebase
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+
+        // Core Application State
+        let currentUser = null;
+        let syncKey = localStorage.getItem('voicetask_sync_key') || '';
+        let tasks = [];
+        let recognition = null;
+        let isListening = false;
+        let activeFilter = 'all';
+        let activeSort = 'newest';
+        let searchQuery = '';
+        let dbUnsubscribe = null;
+        let silenceTimer = null;
+
+        // Generate Random Sync Key Helper
+        function generateRandomKey() {
+            const num = Math.floor(100000 + Math.random() * 900000);
+            return `TASK-${num}`;
+        }
+
+        if (!syncKey) {
+            syncKey = generateRandomKey();
+            localStorage.setItem('voicetask_sync_key', syncKey);
+        }
+
+        // Initialize Authentication (MANDATORY RULE 3)
+        const initAuth = async () => {
+            try {
+                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                    await signInWithCustomToken(auth, __initial_auth_token);
+                } else {
+                    await signInAnonymously(auth);
+                }
+            } catch (err) {
+                console.error("Authentication failed:", err);
+                showToast("データベース接続の初期化に失敗しました。");
+            }
+        };
+
+        // UI Selectors
+        const syncKeyDisplay = document.getElementById('syncKeyDisplay');
+        const copyKeyBtn = document.getElementById('copyKeyBtn');
+        const changeKeyBtn = document.getElementById('changeKeyBtn');
+        const syncStatusBanner = document.getElementById('syncStatusBanner');
+        const statusIndicator = document.getElementById('statusIndicator');
+        const statusText = document.getElementById('statusText');
+        const micBtn = document.getElementById('micBtn');
+        const micIcon = document.getElementById('micIcon');
+        const micPulse = document.getElementById('micPulse');
+        const recordBadge = document.getElementById('recordBadge');
+        const pulseBg = document.getElementById('pulseBg');
+        const speechOutput = document.getElementById('speechOutput');
+        const continuousToggle = document.getElementById('continuousToggle');
+        const searchInput = document.getElementById('searchInput');
+        const sortSelect = document.getElementById('sortSelect');
+        const taskList = document.getElementById('taskList');
+        const loadingState = document.getElementById('loadingState');
+        const emptyState = document.getElementById('emptyState');
+        const guideBtn = document.getElementById('guideBtn');
+        const guideModal = document.getElementById('guideModal');
+        const closeGuideBtn = document.getElementById('closeGuideBtn');
+        const syncKeyModal = document.getElementById('syncKeyModal');
+        const syncKeyInput = document.getElementById('syncKeyInput');
+        const cancelKeyBtn = document.getElementById('cancelKeyBtn');
+        const saveKeyBtn = document.getElementById('saveKeyBtn');
+        const generateKeyBtn = document.getElementById('generateKeyBtn');
+        const toast = document.getElementById('toast');
+        const toastMessage = document.getElementById('toastMessage');
+
+        // Toast Helper
+        function showToast(message) {
+            toastMessage.textContent = message;
+            toast.classList.remove('hidden');
+            setTimeout(() => {
+                toast.classList.add('hidden');
+            }, 3000);
+        }
+
+        // Copy Key to Clipboard (Using recommended legacy execCommand fallback for frames)
+        copyKeyBtn.addEventListener('click', () => {
+            const el = document.createElement('textarea');
+            el.value = syncKey;
+            document.body.appendChild(el);
+            el.select();
+            document.execCommand('copy');
+            document.body.removeChild(el);
+            showToast("同期キーをクリップボードにコピーしました！");
+        });
+
+        // Sync Key Modals
+        changeKeyBtn.addEventListener('click', () => {
+            syncKeyInput.value = syncKey;
+            syncKeyModal.classList.remove('hidden');
+        });
+
+        cancelKeyBtn.addEventListener('click', () => {
+            syncKeyModal.classList.add('hidden');
+        });
+
+        generateKeyBtn.addEventListener('click', () => {
+            syncKeyInput.value = generateRandomKey();
+        });
+
+        saveKeyBtn.addEventListener('click', () => {
+            const inputVal = syncKeyInput.value.trim().toUpperCase();
+            if (inputVal) {
+                syncKey = inputVal;
+                localStorage.setItem('voicetask_sync_key', syncKey);
+                syncKeyDisplay.textContent = syncKey;
+                syncKeyModal.classList.add('hidden');
+                showToast(`同期キーを「${syncKey}」に更新しました`);
+                setupFirestoreSubscription();
+            }
+        });
+
+        // Info Modals
+        guideBtn.addEventListener('click', () => guideModal.classList.remove('hidden'));
+        closeGuideBtn.addEventListener('click', () => guideModal.classList.add('hidden'));
+
+        // Handle Status and Filter selection UI
+        document.querySelectorAll('.filter-btn').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active', 'bg-indigo-600', 'text-white'));
+                document.querySelectorAll('.filter-btn').forEach(b => b.classList.add('text-slate-400'));
+                
+                btn.classList.add('active', 'bg-indigo-600', 'text-white');
+                btn.classList.remove('text-slate-400');
+                
+                activeFilter = btn.dataset.status;
+                renderTasks();
+            });
+        });
+
+        searchInput.addEventListener('input', (e) => {
+            searchQuery = e.target.value.toLowerCase();
+            renderTasks();
+        });
+
+        sortSelect.addEventListener('change', (e) => {
+            activeSort = e.target.value;
+            renderTasks();
+        });
+
+        // Setup Speech Recognition
+        const initSpeechRecognition = () => {
+            const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+            if (!SpeechRecognition) {
+                speechOutput.innerHTML = `<span class="text-rose-400"><i class="fa-solid fa-triangle-exclamation mr-1"></i>お使いのブラウザは音声認識をサポートしていません。Chrome、Edge、Safariなどをお試しください。</span>`;
+                micBtn.disabled = true;
+                micBtn.classList.add('opacity-50', 'cursor-not-allowed');
+                return;
+            }
+
+            recognition = new SpeechRecognition();
+            recognition.lang = 'ja-JP';
+            recognition.continuous = true;
+            recognition.interimResults = true;
+
+            recognition.onstart = () => {
+                isListening = true;
+                updateMicUI();
+                speechOutput.textContent = '聞いています... 話しかけてください。';
+            };
+
+            recognition.onerror = (e) => {
+                console.error("Speech Recognition Error:", e.error);
+                if (e.error === 'not-allowed') {
+                    speechOutput.innerHTML = `<span class="text-rose-400"><i class="fa-solid fa-lock mr-1"></i>マイクへのアクセスが拒否されています。ブラウザ設定でマイクを許可してください。</span>`;
+                } else if (e.error !== 'no-speech') {
+                    speechOutput.innerHTML = `<span class="text-amber-400"><i class="fa-solid fa-triangle-exclamation mr-1"></i>音声認識エラー: ${e.error}</span>`;
+                }
+                stopListening();
+            };
+
+            recognition.onend = () => {
+                if (isListening) {
+                    // Force restart if still marked as active (continuous fallback)
+                    try {
+                        recognition.start();
+                    } catch (err) {
+                        stopListening();
+                    }
+                } else {
+                    updateMicUI();
+                }
+            };
+
+            recognition.onresult = (e) => {
+                let interimTranscript = '';
+                let finalTranscript = '';
+
+                for (let i = e.resultIndex; i < e.results.length; ++i) {
+                    if (e.results[i].isFinal) {
+                        finalTranscript += e.results[i][0].transcript;
+                    } else {
+                        interimTranscript += e.results[i][0].transcript;
+                    }
+                }
+
+                const currentText = (finalTranscript || interimTranscript).trim();
+                if (currentText) {
+                    speechOutput.textContent = currentText;
+                    
+                    // Reset silence timer on every spoken result
+                    resetSilenceTimer(currentText);
+
+                    // Check for Voice Commands
+                    const normalizedText = currentText.replace(/\s+/g, '');
+                    if (normalizedText.endsWith('次へ') || normalizedText.endsWith('つぎ') || normalizedText.endsWith('追加')) {
+                        const cleanTask = currentText.slice(0, -2).trim();
+                        if (cleanTask) {
+                            addTaskToFirebase(cleanTask);
+                        }
+                        clearBufferAndContinue();
+                    } else if (normalizedText.endsWith('クリア') || normalizedText.endsWith('消去')) {
+                        clearBufferAndContinue();
+                        showToast("入力をクリアしました");
+                    } else if (normalizedText.endsWith('終了') || normalizedText.endsWith('ストップ')) {
+                        const cleanTask = currentText.slice(0, -2).trim();
+                        if (cleanTask) {
+                            addTaskToFirebase(cleanTask);
+                        }
+                        stopListening();
+                    }
+                }
+            };
+        };
+
+        const resetSilenceTimer = (textToRegister) => {
+            if (silenceTimer) clearTimeout(silenceTimer);
+            
+            // Only auto-register if continuous mode is enabled
+            if (continuousToggle.checked && textToRegister.length > 0) {
+                silenceTimer = setTimeout(() => {
+                    addTaskToFirebase(textToRegister);
+                    clearBufferAndContinue();
+                    showToast("タスクを自動追加しました");
+                }, 1800); // 1.8 seconds silence auto-adds task
+            }
+        };
+
+        const clearBufferAndContinue = () => {
+            if (silenceTimer) clearTimeout(silenceTimer);
+            speechOutput.textContent = '次のタスクを聞いています...';
+            if (recognition) {
+                try {
+                    recognition.stop(); // This triggers onend, which auto-restarts clean
+                } catch(e){}
+            }
+        };
+
+        const toggleListening = () => {
+            if (!recognition) initSpeechRecognition();
+            if (!recognition) return;
+
+            if (isListening) {
+                stopListening();
+            } else {
+                try {
+                    recognition.start();
+                } catch (e) {
+                    initSpeechRecognition();
+                    recognition.start();
+                }
+            }
+        };
+
+        const stopListening = () => {
+            isListening = false;
+            if (silenceTimer) clearTimeout(silenceTimer);
+            if (recognition) {
+                try { recognition.stop(); } catch(e){}
+            }
+            updateMicUI();
+            speechOutput.textContent = 'マイクボタンを押して、タスクを話してください...';
+        };
+
+        const updateMicUI = () => {
+            if (isListening) {
+                micBtn.classList.remove('from-indigo-600', 'to-indigo-500', 'hover:from-indigo-500', 'hover:to-indigo-400');
+                micBtn.classList.add('from-red-600', 'to-red-500', 'hover:from-red-500', 'hover:to-red-400');
+                micIcon.className = 'fa-solid fa-microphone-slash text-4xl';
+                micPulse.classList.remove('hidden');
+                recordBadge.classList.remove('hidden');
+                pulseBg.classList.remove('opacity-0');
+                pulseBg.classList.add('opacity-100');
+            } else {
+                micBtn.classList.add('from-indigo-600', 'to-indigo-500', 'hover:from-indigo-500', 'hover:to-indigo-400');
+                micBtn.classList.remove('from-red-600', 'to-red-500', 'hover:from-red-500', 'hover:to-red-400');
+                micIcon.className = 'fa-solid fa-microphone text-4xl';
+                micPulse.classList.add('hidden');
+                recordBadge.classList.add('hidden');
+                pulseBg.classList.add('opacity-0');
+                pulseBg.classList.remove('opacity-100');
+            }
+        };
+
+        micBtn.addEventListener('click', toggleListening);
+
+        // Firestore Setup & Subscriptions
+        const setupFirestoreSubscription = () => {
+            if (!currentUser) return;
+
+            // Clear existing subscription
+            if (dbUnsubscribe) {
+                dbUnsubscribe();
+            }
+
+            loadingState.classList.remove('hidden');
+            emptyState.classList.add('hidden');
+
+            // Set current display keys
+            syncKeyDisplay.textContent = syncKey;
+
+            // MANDATORY RULE 1 & 2: Public sync query (no complex where, filters, orderBys done in JS memory)
+            const tasksCollectionRef = collection(db, 'artifacts', appId, 'public', 'data', 'tasks');
+
+            dbUnsubscribe = onSnapshot(tasksCollectionRef, (snapshot) => {
+                const fetchedTasks = [];
+                snapshot.forEach((doc) => {
+                    const data = doc.data();
+                    // RULE 2 client-side filtering: Only keep tasks matching current active syncKey
+                    if (data.syncKey === syncKey) {
+                        fetchedTasks.push({
+                            id: doc.id,
+                            ...data
+                        });
+                    }
+                });
+
+                tasks = fetchedTasks;
+                loadingState.classList.add('hidden');
+                
+                // Update Banner on success
+                statusIndicator.innerHTML = `
+                    <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                    <span class="relative inline-flex rounded-full h-3 w-3 bg-emerald-500"></span>
+                `;
+                statusText.textContent = `同期中: ${syncKey}`;
+                statusText.className = "text-emerald-400 font-semibold";
+
+                renderTasks();
+            }, (error) => {
+                console.error("Firestore sync error:", error);
+                showToast("同期データの取得中にエラーが発生しました。");
+                
+                statusIndicator.innerHTML = `
+                    <span class="relative inline-flex rounded-full h-3 w-3 bg-red-500"></span>
+                `;
+                statusText.textContent = `同期エラーが発生しました`;
+                statusText.className = "text-red-400 font-semibold";
+            });
+        };
+
+        // Add Task to Firebase
+        const addTaskToFirebase = async (taskText) => {
+            if (!currentUser || !taskText.trim()) return;
+
+            const now = new Date();
+            const formattedDate = now.toLocaleString('ja-JP', {
+                year: 'numeric',
+                month: '2-digit',
+                day: '2-digit',
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit'
+            });
+
+            const newTask = {
+                syncKey: syncKey,
+                title: taskText.trim(),
+                createdAt: formattedDate,
+                createdAtMs: now.getTime(),
+                status: '未着手',
+                comment: ''
+            };
+
+            try {
+                const colRef = collection(db, 'artifacts', appId, 'public', 'data', 'tasks');
+                await addDoc(colRef, newTask);
+            } catch (err) {
+                console.error("Error adding task:", err);
+                showToast("タスクの追加に失敗しました。");
+            }
+        };
+
+        // Update Task fields in Firebase
+        const updateTaskInFirebase = async (taskId, updatedFields) => {
+            if (!currentUser) return;
+
+            try {
+                const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'tasks', taskId);
+                await updateDoc(docRef, updatedFields);
+            } catch (err) {
+                console.error("Error updating task:", err);
+                showToast("タスクの更新に失敗しました。");
+            }
+        };
+
+        // Delete Task from Firebase
+        const deleteTaskFromFirebase = async (taskId) => {
+            if (!currentUser) return;
+
+            try {
+                const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'tasks', taskId);
+                await deleteDoc(docRef);
+                showToast("タスクを削除しました");
+            } catch (err) {
+                console.error("Error deleting task:", err);
+                showToast("タスクの削除に失敗しました。");
+            }
+        };
+
+        // Render Task Cards on Screen
+        const renderTasks = () => {
+            // Apply filtering in JavaScript memory (RULE 2 compliance)
+            let filtered = tasks.filter(task => {
+                const matchesStatus = activeFilter === 'all' || task.status === activeFilter;
+                const matchesSearch = task.title.toLowerCase().includes(searchQuery) || 
+                                      (task.comment && task.comment.toLowerCase().includes(searchQuery));
+                return matchesStatus && matchesSearch;
+            });
+
+            // Apply sorting in JavaScript memory
+            filtered.sort((a, b) => {
+                if (activeSort === 'newest') {
+                    return b.createdAtMs - a.createdAtMs;
+                } else if (activeSort === 'oldest') {
+                    return a.createdAtMs - b.createdAtMs;
+                } else if (activeSort === 'status') {
+                    const statusOrder = { '未着手': 0, '進行中': 1, '完了': 2 };
+                    return statusOrder[a.status] - statusOrder[b.status];
+                }
+                return 0;
+            });
+
+            // Remove existing task cards (keep loading and empty states)
+            const cards = taskList.querySelectorAll('.task-card');
+            cards.forEach(c => c.remove());
+
+            if (filtered.length === 0) {
+                emptyState.classList.remove('hidden');
+                return;
+            } else {
+                emptyState.classList.add('hidden');
+            }
+
+            filtered.forEach(task => {
+                const card = document.createElement('div');
+                card.className = `task-card glass-panel rounded-2xl p-5 border transition-all duration-300 hover:border-slate-700 ${task.status === '完了' ? 'border-emerald-950/40 bg-emerald-950/10 opacity-75' : 'border-slate-800/80'}`;
+                
+                // Color badges for statuses
+                let statusBadgeColor = 'bg-slate-800 text-slate-400';
+                if (task.status === '進行中') statusBadgeColor = 'bg-amber-500/20 text-amber-400 border border-amber-500/30';
+                if (task.status === '完了') statusBadgeColor = 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30';
+
+                card.innerHTML = `
+                    <div class="flex flex-col sm:flex-row items-start justify-between gap-4">
+                        <div class="flex-1 min-w-0">
+                            <!-- Header Info -->
+                            <div class="flex flex-wrap items-center gap-2 mb-2">
+                                <span class="text-[10px] px-2 py-0.5 rounded font-mono bg-slate-900 border border-slate-800 text-slate-400">
+                                    <i class="fa-regular fa-clock mr-1"></i>${task.createdAt}
+                                </span>
+                                <span class="text-xs px-2.5 py-0.5 rounded-full font-medium ${statusBadgeColor}">
+                                    ${task.status}
+                                </span>
+                            </div>
+
+                            <!-- Title -->
+                            <h3 class="task-title text-base font-semibold text-slate-100 mb-3 break-words ${task.status === '完了' ? 'line-through text-slate-500' : ''}">
+                                ${escapeHTML(task.title)}
+                            </h3>
+
+                            <!-- Comments Section -->
+                            <div class="relative mt-2">
+                                <textarea class="task-comment w-full bg-slate-950/50 hover:bg-slate-950 border border-slate-800/60 focus:border-indigo-500/50 rounded-xl px-3 py-2 text-xs text-slate-300 placeholder-slate-600 focus:outline-none transition-all resize-none" rows="1" placeholder="コメントやメモを追加...">${escapeHTML(task.comment || '')}</textarea>
+                            </div>
+                        </div>
+
+                        <!-- Action Toolbar -->
+                        <div class="flex sm:flex-col items-center gap-2 w-full sm:w-auto justify-end border-t border-slate-800/50 sm:border-t-0 pt-3 sm:pt-0">
+                            <!-- Status Selector buttons -->
+                            <div class="flex sm:flex-col gap-1 w-full">
+                                <button class="status-select-btn px-3 py-1.5 bg-slate-950 hover:bg-slate-900 text-[11px] font-medium text-slate-400 rounded-lg border border-slate-800 transition-all ${task.status === '未着手' ? 'border-slate-600 text-slate-200' : ''}" data-target-status="未着手">
+                                    未着手へ
+                                </button>
+                                <button class="status-select-btn px-3 py-1.5 bg-slate-950 hover:bg-slate-900 text-[11px] font-medium text-slate-400 rounded-lg border border-slate-800 transition-all ${task.status === '進行中' ? 'border-amber-500/50 text-amber-300' : ''}" data-target-status="進行中">
+                                    進行中へ
+                                </button>
+                                <button class="status-select-btn px-3 py-1.5 bg-slate-950 hover:bg-slate-900 text-[11px] font-medium text-slate-400 rounded-lg border border-slate-800 transition-all ${task.status === '完了' ? 'border-emerald-500/50 text-emerald-300' : ''}" data-target-status="完了">
+                                    完了へ
+                                </button>
+                            </div>
+
+                            <!-- Delete Button -->
+                            <button class="delete-task-btn p-2 bg-rose-500/10 hover:bg-rose-500 text-rose-400 hover:text-white rounded-lg transition-all sm:w-full mt-1 flex items-center justify-center" title="タスクを削除">
+                                <i class="fa-solid fa-trash text-xs mr-1"></i> 削除
+                            </button>
+                        </div>
+                    </div>
+                `;
+
+                // Handle Actions inside the Card
+                // 1. Comment auto-save on blur
+                const commentArea = card.querySelector('.task-comment');
+                commentArea.addEventListener('blur', () => {
+                    const originalComment = task.comment || '';
+                    const newComment = commentArea.value.trim();
+                    if (originalComment !== newComment) {
+                        updateTaskInFirebase(task.id, { comment: newComment });
+                    }
+                });
+
+                // Auto-expand comment area
+                commentArea.addEventListener('input', () => {
+                    commentArea.style.height = 'auto';
+                    commentArea.style.height = commentArea.scrollHeight + 'px';
+                });
+                commentArea.style.height = commentArea.scrollHeight + 'px';
+
+                // 2. Status Select click
+                card.querySelectorAll('.status-select-btn').forEach(btn => {
+                    btn.addEventListener('click', () => {
+                        const targetStatus = btn.dataset.targetStatus;
+                        updateTaskInFirebase(task.id, { status: targetStatus });
+                    });
+                });
+
+                // 3. Delete Task click
+                card.querySelector('.delete-task-btn').addEventListener('click', () => {
+                    deleteTaskFromFirebase(task.id);
+                });
+
+                taskList.appendChild(card);
+            });
+        };
+
+        // Simple HTML Escape Helper
+        function escapeHTML(str) {
+            return str
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#039;');
+        }
+
+        // On Load Init
+        window.onload = async () => {
+            await initAuth();
+            
+            onAuthStateChanged(auth, (user) => {
+                if (user) {
+                    currentUser = user;
+                    setupFirestoreSubscription();
+                } else {
+                    currentUser = null;
+                    if (dbUnsubscribe) dbUnsubscribe();
+                }
+            });
+            
+            initSpeechRecognition();
+        };
+    </script>
+</body>
+</html>
